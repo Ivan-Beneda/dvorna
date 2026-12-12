@@ -1,0 +1,194 @@
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.*;
+import java.time.*;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.StringJoiner;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+
+/** A single-room studio. All public times are wall-clock times in Bratislava. */
+public final class Studio {
+    static final ZoneId ZONE = ZoneId.of("Europe/Bratislava");
+    static final int WINDOW = 42;
+    static final int HOLD = 600;
+    static final Pattern FORM = Pattern.compile(
+        "action=(book|cancel|check)&day=([0-9]{4}-[0-9]{2}-[0-9]{2})&start=(8|10|12|14|16|18)&hours=([248])&code=([a-f0-9]{32})");
+    static final String RESERVE = """
+        INSERT INTO studio_holds(day, start, hours, claim, expires)
+        SELECT ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM studio_holds
+          WHERE day = ? AND expires > ? AND start < ? AND start + hours > ?
+        )
+        ON CONFLICT(day, start) DO UPDATE SET
+          hours = excluded.hours, claim = excluded.claim, expires = excluded.expires
+        WHERE studio_holds.expires <= ?
+        """;
+    static final String LIST = """
+        SELECT day, start, hours FROM studio_holds
+        WHERE day > ? AND day <= ? AND expires > ? ORDER BY day, start
+        """;
+    static final String CANCEL = "UPDATE studio_holds SET expires = 0 WHERE day = ? AND start = ? AND claim = ? AND expires > ?";
+    static final String LOOKUP = "SELECT expires FROM studio_holds WHERE day = ? AND start = ? AND hours = ? AND claim = ? AND expires > ?";
+    private final String url;
+    private static final Map<String,String> ASSETS = Map.of(
+        "index.html", "text/html;charset=utf-8",
+        "app.js", "text/javascript;charset=utf-8",
+        "style.css", "text/css;charset=utf-8",
+        "images/studio.webp", "image/webp",
+        "fonts/IBMPlexSans-Regular.ttf", "font/ttf",
+        "fonts/IBMPlexSans-SemiBold.ttf", "font/ttf"
+    );
+
+    Studio(Path file) throws SQLException, IOException {
+        Files.createDirectories(file.toAbsolutePath().getParent());
+        url = "jdbc:sqlite:" + file.toAbsolutePath();
+        try (var db = open(); var q = db.createStatement()) {
+            q.execute("PRAGMA journal_mode=WAL");
+            q.execute(Files.readString(Path.of("schema.sql")));
+        }
+    }
+
+    private Connection open() throws SQLException {
+        var db = DriverManager.getConnection(url);
+        try (var q = db.createStatement()) { q.execute("PRAGMA busy_timeout=10000"); }
+        catch (SQLException failure) { db.close(); throw failure; }
+        return db;
+    }
+
+    record Request(String action, String day, int start, int hours, String claim) {
+        static Request parse(String form, Instant now) {
+            var m = FORM.matcher(form);
+            if (!m.matches()) throw new IllegalArgumentException();
+            LocalDate today = now.atZone(ZONE).toLocalDate();
+            LocalDate day = LocalDate.parse(m.group(2));
+            int start = Integer.parseInt(m.group(3));
+            int hours = Integer.parseInt(m.group(4));
+            if (!day.isAfter(today) || day.isAfter(today.plusDays(WINDOW)) ||
+                    day.getDayOfWeek() == DayOfWeek.MONDAY || start + hours > 20)
+                throw new IllegalArgumentException();
+            try {
+                byte[] key = MessageDigest.getInstance("SHA-256").digest(
+                    m.group(5).getBytes(StandardCharsets.US_ASCII));
+                return new Request(m.group(1), day.toString(), start, hours, HexFormat.of().formatHex(key));
+            } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        }
+    }
+
+    record Answer(int status, String json) {}
+
+    static PreparedStatement query(Connection db, String sql, Object... args) throws SQLException {
+        var q = db.prepareStatement(sql);
+        try {
+            for (int i = 0; i < args.length; i++) q.setObject(i+1, args[i]);
+            return q;
+        } catch (SQLException failure) { q.close(); throw failure; }
+    }
+
+    String availability(Instant now) throws SQLException {
+        var today = now.atZone(ZONE).toLocalDate();
+        var rows = new StringJoiner(",", "[", "]");
+        try (var db = open(); var q = query(db, LIST, today.toString(),
+                today.plusDays(WINDOW).toString(), now.getEpochSecond()); var result = q.executeQuery()) {
+            while (result.next()) rows.add("[\"" + result.getString(1) + "\"," +
+                result.getInt(2) + "," + result.getInt(3) + "]");
+        }
+        return "{\"today\":\"" + today + "\",\"now\":" + now.getEpochSecond() +
+            ",\"days\":" + WINDOW + ",\"busy\":" + rows + "}";
+    }
+
+    Answer apply(String form, Instant instant) throws SQLException {
+        Request r;
+        try { r = Request.parse(form, instant); }
+        catch (IllegalArgumentException | DateTimeException bad) {
+            return new Answer(400, "{\"error\":\"invalid_request\"}");
+        }
+        long now = instant.getEpochSecond(), until = now + HOLD;
+        try (var db = open()) {
+            if (r.action.equals("cancel")) {
+                try (var q = query(db, CANCEL, r.day, r.start, r.claim, now)) {
+                    return q.executeUpdate() == 1 ? new Answer(200, "{\"until\":0}")
+                        : new Answer(404, "{\"error\":\"not_found\"}");
+                }
+            }
+            // One atomic SQL write evaluates overlap and takes the interval. Competing
+            // writers cannot both observe an empty interval and then insert it.
+            if (r.action.equals("book")) {
+                try (var q = query(db, RESERVE, r.day, r.start, r.hours, r.claim, until,
+                        r.day, now, r.start + r.hours, r.start, now)) {
+                    if (q.executeUpdate() == 1) return new Answer(201, "{\"until\":" + until + "}");
+                }
+            }
+            // An identical retry can recover a lost successful response without extending the hold.
+            try (var q = query(db, LOOKUP, r.day, r.start, r.hours, r.claim, now);
+                    var rows = q.executeQuery()) {
+                if (rows.next()) return new Answer(200, "{\"until\":" + rows.getLong(1) + "}");
+            }
+            return r.action.equals("check") ? new Answer(404, "{\"error\":\"not_found\"}")
+                : new Answer(409, "{\"error\":\"occupied\"}");
+        }
+    }
+
+    static void send(HttpExchange ex, int code, String mime, byte[] bytes) throws IOException {
+        var headers = ex.getResponseHeaders();
+        headers.set("Content-Type", mime);
+        headers.set("Cache-Control", "no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'");
+        ex.sendResponseHeaders(code, bytes.length);
+        ex.getResponseBody().write(bytes);
+    }
+
+    static void json(HttpExchange ex, int status, String json) throws IOException {
+        send(ex, status, "application/json;charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    void serve(HttpExchange ex) throws IOException, SQLException {
+        String path = ex.getRequestURI().getPath(), method = ex.getRequestMethod();
+        if (path.equals("/api/booking")) {
+            if (method.equals("GET")) {
+                json(ex, 200, availability(Instant.now()));
+                return;
+            }
+            if (!method.equals("POST")) { json(ex, 405, "{}"); return; }
+            var h = ex.getRequestHeaders();
+            if (!"1".equals(h.getFirst("X-Studio-Action")) ||
+                    "cross-site".equals(h.getFirst("Sec-Fetch-Site"))) { json(ex, 403, "{}"); return; }
+            if (!"application/x-www-form-urlencoded".equals(h.getFirst("Content-Type"))) {
+                json(ex, 415, "{}"); return;
+            }
+            byte[] body = ex.getRequestBody().readNBytes(193);
+            if (body.length > 192) { json(ex, 413, "{}"); return; }
+            var result = apply(new String(body, StandardCharsets.US_ASCII), Instant.now());
+            json(ex, result.status, result.json);
+            return;
+        }
+        String asset = path.equals("/") ? "index.html" : path.substring(1);
+        if (!method.equals("GET") || !ASSETS.containsKey(asset)) { json(ex, 404, "{}"); return; }
+        send(ex, 200, ASSETS.get(asset), Files.readAllBytes(Path.of("web", asset)));
+    }
+
+    public static void main(String[] args) throws Exception {
+        int port = args.length == 0 ? 8181 : Integer.parseInt(args[0]);
+        Studio studio = new Studio(Path.of("data/studio.db"));
+        var http = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 32);
+        http.createContext("/", ex -> {
+            try (ex) {
+                try { studio.serve(ex); }
+                catch (SQLException problem) { json(ex, 503, "{\"error\":\"unavailable\"}"); }
+            }
+        });
+        http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        http.start();
+        System.out.println("Dvorná studio ready at http://127.0.0.1:" + http.getAddress().getPort() + "/");
+    }
+}

@@ -1,0 +1,11 @@
+build/
+lib/
+data/
+*.db
+*.db-*
+*.class
+*.jar
+*.log
+.idea/
+.vscode/
+.DS_Store
