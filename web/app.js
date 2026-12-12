@@ -163,10 +163,10 @@ function draw() {
     btn.dataset.day = d;
     btn.disabled = busy || !available(d).length;
     btn.setAttribute('aria-pressed', String(day === d && !btn.disabled));
-    btn.setAttribute('aria-label', long(d));
+    btn.setAttribute('aria-description', long(d));
     const tag = document.createElement('span');
     tag.textContent = name;
-    btn.append(tag, String(dt.getUTCDate()));
+    btn.append(tag, ' ' + dt.getUTCDate());
     btn.onclick = () => {
       day = d;
       start = available(day)[0];
