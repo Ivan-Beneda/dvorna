@@ -22,7 +22,15 @@ public class StudioTest {
     }
 
     public static void main(String[] args) throws Exception {
-        Path path = Files.createTempDirectory(Path.of("build"), "test-").resolve("studio.db");
+        Path path = Files.createTempDirectory("dvorna-test-").resolve("studio.db");
+        if (args.length == 1 && args[0].equals("browser")) {
+            var http = Studio.listen(path, 0);
+            try {
+                System.out.println("http://127.0.0.1:" + http.getAddress().getPort() + "/");
+                System.in.read();
+            } finally { http.stop(0); }
+            return;
+        }
         Studio x = new Studio(path);
         expect(x.availability(NOW).contains("2026-03-27"), "zone near midnight");
         String booking = form("book", DAY, 10, 4, 1);
@@ -42,6 +50,7 @@ public class StudioTest {
         expect(x.apply(form("book",DAY,8,2,2),NOW).status() == 201, "adjacent left");
         expect(x.apply(form("book",DAY,14,2,2),NOW).status() == 201, "adjacent right");
         expect(x.apply(form("cancel",DAY,10,4,2),NOW).status() == 404, "wrong code");
+        expect(x.apply(form("cancel",DAY,10,2,1),NOW).status() == 404, "wrong duration");
         expect(x.apply(form("check",DAY,10,4,1),NOW).status() == 200, "owner");
         expect(!x.availability(NOW).contains("0000000"), "code omitted");
         Studio reopened = new Studio(path);
@@ -51,6 +60,18 @@ public class StudioTest {
         expect(x.availability(NOW.plusSeconds(600)).contains("\"busy\":[]"), "expiration");
         expect(x.apply(form("book",DAY,10,8,4),NOW.plusSeconds(600)).status() == 201, "replace expired");
         expect(x.apply(form("cancel",DAY,10,4,3),NOW.plusSeconds(601)).status() == 404, "stale code");
+
+        // Booking Tuesday at 23:59 on a Monday crosses the local day boundary in CEST.
+        Instant late = Instant.parse("2026-03-30T21:59:55Z");
+        Instant after = late.plusSeconds(10);
+        String tuesday = "2026-03-31";
+        expect(x.apply(form("book", tuesday, 8, 2, 5), late).status() == 201, "before midnight");
+        expect(x.apply(form("book", tuesday, 8, 2, 5), after).status() == 400, "no same day booking");
+        expect(!x.availability(after).contains("[\"" + tuesday), "today not available");
+        expect(x.apply(form("check", tuesday, 8, 2, 5), after).status() == 200, "overnight check");
+        expect(x.apply(form("cancel", tuesday, 8, 2, 5), after).status() == 200, "overnight release");
+        expect(x.apply(form("check", tuesday, 8, 2, 5), after).status() == 404, "released");
+        expect(x.apply(form("check", tuesday, 8, 2, 5), after.plusSeconds(86400)).status() == 400, "past date");
 
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var gate = new CountDownLatch(1);

@@ -37,12 +37,13 @@ public final class Studio {
         SELECT day, start, hours FROM studio_holds
         WHERE day > ? AND day <= ? AND expires > ? ORDER BY day, start
         """;
-    static final String CANCEL = "UPDATE studio_holds SET expires = 0 WHERE day = ? AND start = ? AND claim = ? AND expires > ?";
+    static final String CANCEL = "UPDATE studio_holds SET expires = 0 WHERE day = ? AND start = ? AND hours = ? AND claim = ? AND expires > ?";
     static final String LOOKUP = "SELECT expires FROM studio_holds WHERE day = ? AND start = ? AND hours = ? AND claim = ? AND expires > ?";
     private final String url;
     private static final Map<String,String> ASSETS = Map.of(
         "index.html", "text/html;charset=utf-8",
         "app.js", "text/javascript;charset=utf-8",
+        "booking.js", "text/javascript;charset=utf-8",
         "style.css", "text/css;charset=utf-8",
         "images/studio.webp", "image/webp",
         "fonts/IBMPlexSans-Regular.ttf", "font/ttf",
@@ -73,7 +74,9 @@ public final class Studio {
             LocalDate day = LocalDate.parse(m.group(2));
             int start = Integer.parseInt(m.group(3));
             int hours = Integer.parseInt(m.group(4));
-            if (!day.isAfter(today) || day.isAfter(today.plusDays(WINDOW)) ||
+            // A 23:59 hold for tomorrow must still be checkable and cancellable after midnight.
+            LocalDate first = m.group(1).equals("book") ? today.plusDays(1) : today;
+            if (day.isBefore(first) || day.isAfter(today.plusDays(WINDOW)) ||
                     day.getDayOfWeek() == DayOfWeek.MONDAY || start + hours > 20)
                 throw new IllegalArgumentException();
             try {
@@ -115,7 +118,7 @@ public final class Studio {
         long now = instant.getEpochSecond(), until = now + HOLD;
         try (var db = open()) {
             if (r.action.equals("cancel")) {
-                try (var q = query(db, CANCEL, r.day, r.start, r.claim, now)) {
+                try (var q = query(db, CANCEL, r.day, r.start, r.hours, r.claim, now)) {
                     return q.executeUpdate() == 1 ? new Answer(200, "{\"until\":0}")
                         : new Answer(404, "{\"error\":\"not_found\"}");
                 }
@@ -177,9 +180,8 @@ public final class Studio {
         send(ex, 200, ASSETS.get(asset), Files.readAllBytes(Path.of("web", asset)));
     }
 
-    public static void main(String[] args) throws Exception {
-        int port = args.length == 0 ? 8181 : Integer.parseInt(args[0]);
-        Studio studio = new Studio(Path.of("data/studio.db"));
+    static HttpServer listen(Path file, int port) throws SQLException, IOException {
+        Studio studio = new Studio(file);
         var http = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 32);
         http.createContext("/", ex -> {
             try (ex) {
@@ -189,6 +191,12 @@ public final class Studio {
         });
         http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         http.start();
+        return http;
+    }
+
+    public static void main(String[] args) throws Exception {
+        int port = args.length == 0 ? 8181 : Integer.parseInt(args[0]);
+        var http = listen(Path.of("data/studio.db"), port);
         System.out.println("Dvorná studio ready at http://127.0.0.1:" + http.getAddress().getPort() + "/");
     }
 }

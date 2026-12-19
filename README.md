@@ -4,19 +4,22 @@ A working booking site for an imaginary daylight studio in Bratislava. Choose a 
 
 [Open the demo](https://ivan-beneda.vezen.chatgpt.site/?p=dvorna&lang=en) · [Slovenská verzia](https://ivan-beneda.vezen.chatgpt.site/?p=dvorna) · [Portfolio source](https://github.com/Ivan-Beneda/portfolio)
 
-![A photography studio website with real-time availability and exclusive reservations](docs/preview.webp)
+![Studio calendar with available times for the selected session length](docs/preview.webp)
 
 ## Try it
 
-1. Run the server or open the hosted demo in two independent browser sessions.
-2. Select the same four-hour interval in both. Reserve on the first screen and try the other before refreshing.
-3. Only one reservation succeeds. Its owner can save a clearly labelled demo calendar entry, refresh the page or release the slot. The hold expires after ten minutes even if the tab closes.
+1. Try four hours, expand **6 weeks**, set **14:00** and **Weekends only**, then choose a Sunday. Use the arrow keys to navigate or Escape to return without choosing a new date.
+2. Select **Edit timings**. With 45 minutes for setup and 30 for packing down, a 14:00–18:00 rental leaves 165 minutes to shoot, from 14:45 to 17:30. Changing these two margins never moves the booked interval or alters the rate.
+3. Open another independent browser session. Choose the same date and 16:00 for two hours. Hold the original four-hour slot, then try the overlapping one before refreshing. The second tab offers available times and waits for a new selection.
+4. Save the first tab's demo calendar entry, print the shoot plan or release the slot. A hold expires after ten minutes even when the owner closes the tab.
+
+[Six-week calendar](docs/calendar.webp) · [Studio plan and timings](docs/planner.webp) · [Mobile confirmation](docs/phone.webp)
 
 ## How it works
 
 - [Studio.java](src/Studio.java) uses Java 21's HTTP server, virtual threads and SQLite through JDBC. The public [portfolio adapter](https://github.com/Ivan-Beneda/portfolio/blob/main/app/api/booking/route.ts) serves the same static client with Cloudflare D1.
 - The booking window runs from tomorrow to day 42 in Europe/Bratislava. The studio opens Tuesday through Sunday from 08:00 to 20:00. Intervals use an inclusive start and exclusive end. Two, four and eight hour sessions start on a two-hour grid.
-- A single guarded insert handles conflicting starts and overlapping durations. An expired row at the same start can be reclaimed. A retry from the same owner returns the original expiry. The browser keeps a 128-bit random claim in session storage. Only its SHA-256 digest reaches the database. Availability contains times alone.
+- A single guarded insert handles conflicting starts and overlapping durations. An expired row at the same start can be reclaimed. A retry from the same owner returns the original expiry. The browser keeps a 128-bit random claim and its local shoot timings in session storage. Only its SHA-256 digest reaches the database. Availability contains times alone.
 - [StudioTest.java](tests/StudioTest.java) launches 24 competing clients against a temporary SQLite file. Other checks cover midnight, invalid calendar days, adjacent and overlapping sessions, persistence, release, owner mismatches and expiry.
 
 ## Run locally
@@ -32,7 +35,25 @@ On Linux with curl and sha256sum run `sh run.sh test` and `sh run.sh`. Open [Eng
 
 ## Interface
 
-`GET /api/booking` returns the studio date, server time in seconds, number of bookable days and occupied intervals. The client sends booking, lookup and cancellation forms to the same endpoint using POST. See [the form encoder](web/app.js) for the request order and required header. No claim is placed in the URL.
+`GET /api/booking` returns the studio date, server time in seconds, number of bookable days and occupied intervals. The client sends booking, lookup and cancellation forms to the same endpoint using POST. See [the form encoder](web/app.js) for the request order and required header. No claim is placed in the URL. The client keeps setup and pack-down timings local. A check or cancellation matches the date, start, duration and owner. If a valid hold spans midnight the owner can still inspect or release it. New bookings and the availability list always start tomorrow.
+
+## Design notes and checks
+
+The studio and its equipment, prices, timings and ten-minute demo policy are fictional. [Daylight Studio Bratislava’s FAQ](https://daylightstudio.sk/najcastejsie-otazky-pred-prenajmom-fotoatelieru.html) explains why setting up lights affects the length of a rental. [Plum Studios](https://www.plumstudios.co.uk/studio) includes setup and pack-down in the hired time. That distinction drives the three intervals in this demo. All sources in this section were checked on 18 December 2026.
+
+- [W3C’s date picker example](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/) informed the arrow, Home and End shortcuts. Dvorná uses inline buttons. In the compact week, arrows select a free day. In the expanded range, arrows move focus and Enter selects. Weekends use four columns. A refresh retains the original start when a competing reservation makes it unavailable. The user must choose a new time explicitly.
+- [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html) sections 3.1, 3.6.1 and 3.8.2.7 inform the UTF-8 line folds, exclusive end and transparent calendar event. The file uses UTC instants calculated for the chosen day in Bratislava. The shoot breakdown stays in local wall time inside the description. The demo reminder stays in a calendar after the hold expires.
+- The [pure calculations](web/booking.js) and [booking tests](tests/booking.test.mjs) cover interval combinations, clock changes, full weeks, year boundaries, calendar output and every offered setup and pack-down combination.
+- The [browser checks](tests/browser.mjs) launch an isolated Java server on a random loopback port and use temporary SQLite storage. They exercise both languages, keyboard focus, a real HTTP 409, a lost response, an uncertain cancellation, refresh recovery, a private iCalendar download and one-page A4 output. No live venue or public API participates.
+
+For the additional tests, run the Java test command first so the compiled classes are available. Node.js 24 runs the pure tests. The browser suite also needs Playwright, axe-core and a local Chromium browser. With these packages resolvable by Node, use the commands below. Set `CHANNEL=msedge` when testing Microsoft Edge.
+
+```sh
+node --test tests/*.test.mjs
+node --test tests/browser.mjs
+```
+
+Local checks on 18 December 2026 passed 36 Java assertions including one successful hold among 24 simultaneous writers, six calculation tests and eight Edge scenarios. The browser suite ran 16 automated axe checks at widths from 288 to 1366 pixels. Both language versions of the print sheet were rendered and inspected. Automated checks only cover the tested states.
 
 ## Scope
 
