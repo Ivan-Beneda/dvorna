@@ -20,17 +20,91 @@ export const asWeek = (opening, day) =>
 export const inside = (opening, day) =>
   day > opening.today && day <= shift(opening.today, opening.days);
 
-export function available(opening, day, hours) {
-  if (!day || !opening || !inside(opening, day) || closed(day)) return [];
-  return starts(hours).filter(
-    (s) => !opening.busy.some(([date, a, b]) => date === day && s < a + b && s + hours > a)
+export const sameSlot = (a, b) =>
+  !!a && !!b && a.day === b.day && a.start === b.start && a.hours === b.hours;
+
+export function validSlot(slot) {
+  return (
+    !!slot &&
+    typeof slot.day === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(slot.day) &&
+    Number.isFinite(+date(slot.day)) &&
+    shift(slot.day, 0) === slot.day &&
+    !closed(slot.day) &&
+    durations.includes(slot.hours) &&
+    starts(slot.hours).includes(slot.start)
   );
+}
+
+export function validCalendar(data) {
+  if (
+    !data || data.days !== 42 || !Number.isSafeInteger(data.now) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || !Number.isFinite(+date(data.today)) ||
+    shift(data.today, 0) !== data.today || !Array.isArray(data.busy) ||
+    !data.busy.every((r) =>
+      Array.isArray(r) && r.length === 3 && inside(data, r[0]) &&
+      validSlot({ day: r[0], start: r[1], hours: r[2] }))
+  ) return false;
+  // A deployment may briefly serve the previous read-only calendar format.
+  if (data.exceptions === undefined) return true;
+  return Array.isArray(data.exceptions) && data.exceptions.every((r) =>
+    Array.isArray(r) && r.length === 4 &&
+    typeof r[0] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) &&
+    Number.isFinite(+date(r[0])) && shift(r[0], 0) === r[0] && inside(data, r[0]) &&
+    choices.includes(r[1]) && Number.isInteger(r[2]) && r[2] > 0 && r[2] % 2 === 0 &&
+    r[1] + r[2] <= 20 && ['equipment', 'backdrop', 'service'].includes(r[3]));
+}
+
+const clash = (a, length, b, span) => a < b + span && b < a + length;
+const sameRow = (slot, d, s, h) =>
+  slot && slot.day === d && slot.start === s && slot.hours === h;
+
+export function pause(opening, day, start = 8, hours = 12) {
+  return opening?.exceptions?.find(([d, a, h]) =>
+    d === day && clash(start, hours, a, h));
+}
+
+export function available(opening, day, hours, mine = null) {
+  if (!day || !opening || !inside(opening, day) || closed(day) || !durations.includes(hours))
+    return [];
+  return starts(hours).filter((s) =>
+    !pause(opening, day, s, hours) &&
+    !opening.busy.some(([d, a, h]) =>
+      day === d && !sameRow(mine, d, a, h) && clash(s, hours, a, h)));
+}
+
+// Six two-hour sections describe actual occupancy. Choosing a start previews
+// a range without turning it into a hold. A move may overlap the original.
+export function daySheet(opening, day, mine = null, preview = null) {
+  if (!day || !opening) return [];
+  return choices.map((start) => {
+    const stop = pause(opening, day, start, 2);
+    const busy = opening.busy.some(([d, a, h]) => day === d && clash(start, 2, a, h));
+    const own = mine?.day === day && clash(start, 2, mine.start, mine.hours);
+    const selected = preview?.day === day && clash(start, 2, preview.start, preview.hours);
+    const state = own ? 'mine' : stop ? 'pause' : closed(day) ? 'closed' : busy ? 'busy' : 'free';
+    return { start, state, selected, reason: stop?.[3] };
+  });
+}
+
+// The public diary permits looking at a closed or fully booked day without
+// touching the booking selection. Adjacent occupied intervals retain edges.
+export function dayRuns(opening, day, mine = null) {
+  const periods = daySheet(opening, day, mine);
+  const runs = [];
+  for (const { start, state, reason } of periods) {
+    const previous = runs.at(-1);
+    const boundary = state === 'busy' && opening.busy.some(([d, s]) => d === day && s === start);
+    if (!boundary && previous?.state === state && previous.reason === reason) previous.hours += 2;
+    else runs.push({ start, hours: 2, state, reason });
+  }
+  return runs;
 }
 
 // An expired selection is never silently replaced. Offer a nearby start on
 // the same date, and a later day at the same hour if one is available.
-export function alternatives(opening, day, start, hours) {
-  const local = available(opening, day, hours)
+export function alternatives(opening, day, start, hours, mine = null) {
+  const local = available(opening, day, hours, mine)
     .filter((s) => s !== start)
     .sort((a, b) => Math.abs(a - start) - Math.abs(b - start) || b - a);
   const options = local.length ? [{ day, start: local[0] }] : [];
@@ -38,7 +112,7 @@ export function alternatives(opening, day, start, hours) {
   for (let i = 1; i <= opening.days; i++) {
     const other = shift(opening.today, i);
     if (other === day) continue;
-    const free = available(opening, other, hours);
+    const free = available(opening, other, hours, mine);
     if (!free.length) continue;
     if (other > day) {
       next ??= { day: other, start: free[0] };

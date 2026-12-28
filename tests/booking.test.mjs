@@ -5,7 +5,13 @@ import {
   asWeek,
   available,
   calendar,
+  daySheet,
+  dayRuns,
   durations,
+  sameSlot,
+  pause,
+  validSlot,
+  validCalendar,
   foldLine,
   inside,
   plan,
@@ -108,4 +114,74 @@ test('folded UTF-8 lines and a transparent reminder without the claim or expiry'
   const folded = foldLine(long);
   for (const line of folded.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
   assert.equal(folded.replace(/\r\n /g, ''), long);
+});
+
+test('only an exact original can be reused by an edit and exceptions cannot be bypassed', () => {
+  const view = { ...opening, busy: [[day, 10, 4], [day, 16, 2]],
+    exceptions: [[day, 8, 2, 'equipment']] };
+  const mine = { day, start: 10, hours: 4 };
+  assert.deepEqual(available(view, day, 4), []);
+  assert.deepEqual(available(view, day, 4, mine), [10, 12]);
+  assert.deepEqual(available(view, day, 4, { ...mine, hours: 2 }), []);
+  assert.deepEqual(available(view, day, 4, { ...mine, start: 8 }), []);
+  assert.deepEqual(available(view, day, 4, { ...mine, day: '2026-12-20' }), []);
+  assert.deepEqual(alternatives(view, day, 14, 4, mine)[0], { day, start: 12 });
+  assert.equal(pause(view, day, 10, 4), undefined);
+  assert.equal(pause(view, day, 8, 2)[3], 'equipment');
+  assert.equal(sameSlot(mine, { ...mine, setup: 30 }), true);
+  assert.equal(sameSlot(mine, { ...mine, hours: 8 }), false);
+  assert.deepEqual(daySheet(view, day, mine, { day, start: 12, hours: 4 })
+    .map(({ state, selected }) => [state, selected]), [
+    ['pause', false], ['mine', false], ['mine', true],
+    ['free', true], ['busy', false], ['free', false],
+  ]);
+  assert.equal(daySheet(view, '2026-12-21').filter((s) => s.state === 'closed').length, 6);
+  assert.deepEqual(daySheet(null, day), []);
+});
+
+test('each length and edit matches a two-hour occupancy model and respects every pause', () => {
+  for (const [a, len] of [[8, 4], [14, 4], [8, 12]]) {
+    for (const hours of durations) for (const own of durations) for (const start of starts(own)) {
+      const mine = {day, start, hours: own};
+      const view = { ...opening, busy: [[day, start, own]], exceptions: [[day, a, len, 'service']] };
+      const clear = starts(hours).filter((s) => s >= a + len || s + hours <= a);
+      assert.deepEqual(available(view, day, hours, mine), clear);
+      const full = clear.filter((s) => s >= start + own || s + hours <= start);
+      assert.deepEqual(available(view, day, hours), full);
+    }
+  }
+});
+
+test('malformed dates, intervals and closures are rejected; original read format still works', () => {
+  const open = { ...opening, now: 1797606000 };
+  assert.ok(validCalendar(open));
+  assert.ok(validCalendar({ ...open, exceptions: [[day, 8, 12, 'service']] }));
+  for (const bad of [null, 0, 'bad', '2026-12-21', '2026-02-31', '2026-12-36'])
+    assert.equal(validSlot({day: bad, start:8, hours:2}), false);
+  for (const bad of [null, {today:'invalid'}, {busy:[null]}, {busy:[[day,10,7]]},
+    {busy:[['2026-12-18',10,2]]}, {busy:[[day,8,2,'extra']]},
+    {exceptions:[[day,9,4,'service']]}, {exceptions:[[day,8,12,'other']]},
+    {exceptions:[[day,18,4,'equipment']]}, {days:41}]) {
+    assert.equal(validCalendar(bad === null ? bad : {...open, ...bad}), false);
+  }
+});
+
+test('the public diary covers 12 hours on open, full, blocked, partial and closed dates', () => {
+  const view = { ...opening, busy: [[day, 10, 4], [day, 14, 2]],
+    exceptions: [[day, 8, 2, 'equipment']] };
+  const brief = (rows) => rows.map(({state,start,hours}) => [state,start,hours]);
+  assert.deepEqual(brief(dayRuns(view, day)), [
+    ['pause', 8, 2], ['busy', 10, 4], ['busy', 14, 2], ['free', 16, 4],
+  ]);
+  assert.deepEqual(brief(dayRuns(view, day, {day, start:14, hours:2})), [
+    ['pause', 8, 2], ['busy', 10, 4], ['mine', 14, 2], ['free', 16, 4],
+  ]);
+  assert.deepEqual(brief(dayRuns(view, '2026-12-21')), [['closed',8,12]]);
+  assert.deepEqual(brief(dayRuns(view, '2026-12-20')), [['free',8,12]]);
+  assert.deepEqual(brief(dayRuns({ ...opening, busy:[[day,8,4],[day,12,8]] }, day)), [
+    ['busy',8,4], ['busy',12,8],
+  ]);
+  assert.deepEqual(brief(dayRuns({ ...opening, exceptions:[[day,8,12,'service']] }, day)), [
+    ['pause',8,12],
+  ]);
 });

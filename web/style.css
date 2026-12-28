@@ -59,6 +59,9 @@ button:hover:enabled {
   color: var(--blue);
 }
 button:focus-visible,
+a:focus-visible,
+h2:focus-visible,
+h3:focus-visible,
 select:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--blue);
@@ -67,7 +70,7 @@ summary:focus-visible {
 header {
   display: flex;
   align-items: center;
-  padding: 18px 0;
+  padding: 13px 0;
   gap: 12px;
   border-bottom: 1px solid var(--ink);
 }
@@ -78,7 +81,6 @@ header {
 }
 h1,
 h2,
-.sticker,
 .amenities b {
   font:
     400 clamp(36px, 4.7vw, 72px)/1 Georgia,
@@ -111,18 +113,22 @@ header small {
 }
 .layout {
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 4.4vw;
-  padding: 27px 0 23px;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  grid-template-areas: 'photo booking' 'sheet booking';
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px 4vw;
+  padding: 24px 0 20px;
   align-items: stretch;
 }
 figure {
+  grid-area: photo;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 #space {
   position: relative;
-  min-height: 430px;
+  min-height: 320px;
   flex: 1;
   background: #e6e1d3;
 }
@@ -160,8 +166,10 @@ figcaption button {
   text-underline-offset: 3px;
 }
 .book {
+  grid-area: booking;
   align-self: center;
-  max-width: 600px;
+  justify-self: end;
+  max-width: 650px;
   min-width: 0;
   width: 100%;
 }
@@ -188,7 +196,7 @@ h2 {
 .duration {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  margin: 20px 0 14px;
+  margin: 15px 0 12px;
   border-block: 1px solid var(--line);
 }
 .duration button {
@@ -589,16 +597,19 @@ h3::first-letter {
   min-width: 36px;
 }
 .sticker {
-  font-size: 32px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  font-size: 0.8rem;
   color: var(--blue);
   display: flex;
   gap: 10px;
   align-items: center;
-  margin-bottom: 22px;
+  margin-bottom: 12px;
 }
 #receipt {
-  margin: 22px 0 10px;
-  font-size: 1.15rem;
+  margin: 18px 0 8px;
+  font-size: 1.16rem;
 }
 #receipt span {
   display: inline-block;
@@ -612,6 +623,9 @@ h3::first-letter {
 }
 #expires {
   margin-bottom: 18px;
+  color: var(--blue);
+  font-size: 0.93rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -653,12 +667,321 @@ footer {
   color: #54564e;
   font-size: 0.84rem;
 }
+#language {
+  color: var(--blue);
+  min-width: 34px;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+
+/* Beside the photograph, all six intervals run on a single wall clock. */
+#day-sheet {
+  grid-area: sheet;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-heading,
+.choose-heading,
+#original > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+#sheet-title {
+  font: normal 1.65rem/1.1 Georgia, 'Times New Roman', serif;
+  letter-spacing: -0.035em;
+}
+#free-hours {
+  font-size: 0.92rem;
+}
+#strip {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  font-size: 0.79rem;
+  position: relative;
+}
+#strip::after {
+  content: '20';
+  position: absolute;
+  right: 0;
+}
+#strip li {
+  position: relative;
+  padding-bottom: 5px;
+}
+#strip i,
+#legend i {
+  display: block;
+  background: var(--swatch);
+  border: 1px solid var(--stroke, #89887d);
+}
+#strip i {
+  height: 18px;
+  margin-top: 4px;
+}
+#strip li:not(:last-child) i {
+  margin-right: 2px;
+}
+[data-state='free'] {
+  --swatch: linear-gradient(90deg, transparent 49%, #bbb9ae 49%, #bbb9ae 50%, transparent 50%);
+}
+[data-state='busy'],
+[data-state='closed'] {
+  --swatch: var(--ink);
+  --stroke: var(--ink);
+}
+[data-state='pause'] {
+  --swatch: repeating-linear-gradient(130deg, transparent 0 5px, #93582c 5px 7px);
+  --stroke: #93582c;
+}
+[data-state='mine'] {
+  --swatch: var(--blue);
+  --stroke: var(--blue);
+}
+#strip li[data-preview]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 3px solid var(--blue);
+}
+#strip [data-preview]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 5px;
+  width: calc(100% - 2px);
+  height: 18px;
+  background: #1234c419;
+}
+#legend {
+  display: flex;
+  gap: 5px 18px;
+  flex-wrap: wrap;
+  color: #504f45;
+  font-size: 0.82rem;
+}
+#legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#legend i {
+  width: 18px;
+  height: 10px;
+}
+#legend [data-state='preview'] i {
+  border: none;
+  border-bottom: 3px solid var(--blue);
+  background: #1234c419;
+}
+
+/* A fold on the date and a written reason distinguish a service interruption
+   from an occupied session. The marker is never the only indication. */
+#dates button[data-pause] {
+  position: relative;
+}
+#dates button[data-pause]::before {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  border: 5px solid transparent;
+  border-top-color: #93582c;
+  border-right-color: #93582c;
+}
+#dates button[data-pause][aria-pressed='true']::before {
+  border-top-color: #ffe2af;
+  border-right-color: #ffe2af;
+}
+#pause-note {
+  color: #814814;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  padding-left: 10px;
+  border-left: 2px solid currentColor;
+  margin: -4px 0 12px;
+}
+#times button[data-pause] {
+  background: repeating-linear-gradient(130deg, transparent 0 8px, #ece5d7 8px 10px);
+  color: #814814;
+}
+#exceptions {
+  border-bottom: none;
+}
+.sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 4px;
+}
+#open-diary,
+#exceptions-list button,
+#runs button,
+#discard {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+}
+#open-diary {
+  font-size: 0.85rem;
+  min-height: 36px;
+}
+.hours-grid {
+  display: grid;
+  gap: 20px 4vw;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 18px 0 8px;
+}
+.hours-grid h3 {
+  font: normal 1.65rem/1.1 Georgia, 'Times New Roman', serif;
+  letter-spacing: -0.035em;
+}
+#changes > p,
+#diary-note {
+  margin-top: 10px;
+  color: #55554c;
+  font-size: 0.93rem;
+}
+#diary-note::first-letter,
+#original-slot::first-letter,
+#pause-note::first-letter,
+#delta::first-letter {
+  text-transform: uppercase;
+}
+#diary-nav {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  margin-top: 12px;
+}
+#diary-nav > * {
+  font-size: 1.2rem;
+  background: transparent;
+  border: 1px solid #98968d;
+  height: 44px;
+}
+#inspect-day {
+  font: inherit;
+  color: inherit;
+  padding-inline: 8px;
+  border-radius: 0;
+  min-width: 0;
+}
+#diary-nav button:enabled:hover {
+  border-color: var(--blue);
+}
+#exceptions-list,
+#runs {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+#exceptions-list li,
+#runs li {
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) 1.5fr auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.94rem;
+  border-top: 1px solid var(--line);
+  padding-block: 4px;
+}
+#runs li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 18px;
+}
+#runs span:first-child {
+  font-weight: 600;
+}
+#runs [data-state='mine'] {
+  color: var(--blue);
+}
+#runs [data-state='pause'] {
+  color: #814814;
+}
+#runs button:disabled {
+  color: #62645c;
+}
+#exceptions-list button::first-letter {
+  text-transform: uppercase;
+}
+#discard {
+  font-size: 0.9rem;
+}
+#original {
+  border-left: 3px solid var(--blue);
+  padding-left: 12px;
+  margin: 14px 0 0;
+}
+#remaining {
+  color: var(--blue);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+#original-slot,
+#delta {
+  margin-top: 3px;
+  font-size: 0.96rem;
+}
+#delta {
+  color: var(--blue);
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#reschedule {
+  width: 100%;
+  border: 1px solid currentColor;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 9px;
+  margin-top: 12px;
+  min-height: 48px;
+  color: var(--blue);
+  font-weight: 600;
+}
+#reschedule svg {
+  width: 22px;
+  flex: none;
+}
+#reschedule:enabled:hover {
+  background: #e6e7ee;
+}
+#reschedule:disabled {
+  color: #62645c;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #dates button,
+  #times button,
+  .duration button,
+  .submit {
+    transition: border-color 120ms, text-underline-offset 140ms;
+  }
+}
+
 @media (min-width: 1450px) {
   main {
     padding: 0 54px;
   }
   .layout {
-    gap: 68px;
+    column-gap: 60px;
   }
 }
 @media (max-width: 1070px) {
@@ -683,12 +1006,15 @@ footer {
   }
 }
 @media (max-width: 930px) {
+  .hours-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   main {
     padding: 0 3vw;
   }
   .layout {
-    grid-template-columns: 1fr 1.16fr;
-    gap: 3vw;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+    column-gap: 3vw;
   }
   #dates button {
     height: 66px;
@@ -730,26 +1056,56 @@ footer {
     font-size: 0.81rem;
   }
   .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'photo' 'booking' 'sheet';
+    grid-template-rows: auto;
+    gap: 10px;
+    padding: 14px 0;
+  }
+  #day-sheet, .book, figure {
+    width: 100%;
+    max-width: 530px;
+    margin: auto;
+  }
+  .hours-grid {
     display: block;
-    padding: 16px 0;
+    padding-top: 14px;
+  }
+  .hours-grid section + section {
+    margin-top: 22px;
+  }
+  #exceptions-list li,
+  #runs li {
+    font-size: 0.92rem;
+    gap: 6px;
+  }
+  #runs li {
+    grid-template-columns: auto 1fr;
+    column-gap: 16px;
+  }
+  #runs button {
+    grid-column: 1 / -1;
+  }
+  #diary-nav {
+    grid-template-columns: 38px minmax(0, 1fr) 38px;
+  }
+  #inspect-day {
+    font-size: 0.91rem;
+    padding-inline: 4px;
+  }
+  #legend {
+    column-gap: 13px;
   }
   #space {
     min-height: auto;
-    aspect-ratio: 1.93;
+    aspect-ratio: 2.15;
   }
   #space:has(#plan:not([hidden])) {
     aspect-ratio: 1.35;
   }
   #space img {
     object-position: center 68%;
-  }
-  .book,
-  figure {
-    margin: auto;
-    max-width: 530px;
-  }
-  figure {
-    margin-bottom: 15px;
   }
   figcaption {
     padding-top: 0;
@@ -804,7 +1160,12 @@ footer {
     min-height: 48px;
   }
   .sticker {
-    display: none;
+    font-size: 0.74rem;
+    margin-bottom: 8px;
+  }
+  .sticker svg {
+    width: 23px;
+    height: 23px;
   }
   #dates.open button {
     font-size: 0.83rem;
@@ -817,6 +1178,27 @@ footer {
   }
   .week {
     gap: 5px;
+  }
+}
+@media (max-width: 480px) {
+  #exceptions-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #exceptions-list button {
+    grid-column: 1 / -1;
+  }
+  #receipt {
+    font-size: 1.03rem;
+  }
+  header small {
+    display: none;
+  }
+  #language {
+    font-size: 0.82rem;
+  }
+  #original-slot,
+  #delta {
+    font-size: 0.9rem;
   }
 }
 @media (max-width: 410px) {
@@ -895,6 +1277,20 @@ footer {
   }
 }
 @media (forced-colors: active) {
+  #strip li[data-preview]::after,
+  #legend [data-state='preview'] i {
+    border-color: Highlight;
+  }
+  [data-state='mine'] i {
+    border: 3px double ButtonText !important;
+  }
+  [data-state='pause'] i {
+    border: 1px dashed ButtonText !important;
+  }
+  [data-state='busy'] i {
+    forced-color-adjust: none;
+    background: ButtonText !important;
+  }
   button[aria-pressed='true'] {
     outline: 2px solid Highlight;
   }
@@ -953,6 +1349,14 @@ footer {
     background: white;
   }
   #space img,
+  .book .sticker,
+  #day-sheet,
+  #exceptions[open],
+  #exceptions,
+  #language,
+  #original,
+  #delta,
+  #pause-note,
   #details,
   .status,
   figcaption,

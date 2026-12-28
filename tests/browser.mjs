@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { shift } from '../web/booking.js';
+import { available, shift } from '../web/booking.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -39,7 +39,10 @@ before(async () => {
   [base] = await Promise.race([once(lines, 'line'), ended.then(() => [])]);
   lines.close();
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-  browser = await chromium.launch({ channel: process.env.CHANNEL });
+  browser = await chromium.launch({
+    channel: process.env.CHANNEL,
+    args: ['--disable-gpu', '--disable-accelerated-video-decode', '--disable-background-networking'],
+  });
 });
 
 after(async () => {
@@ -51,9 +54,11 @@ after(async () => {
   console.log('Axe checks passed', audits);
 });
 
-async function fresh(lang, width, prepare) {
+async function fresh(lang, width, prepare, touch = false) {
   const page = await browser.newPage({
     viewport: { width, height: 860 },
+    isMobile: touch,
+    hasTouch: touch,
     timezoneId: lang === 'sk' ? 'America/Los_Angeles' : 'Asia/Tokyo',
   });
   page.setDefaultTimeout(7500);
@@ -106,6 +111,13 @@ async function download(page, selector) {
 }
 
 const focus = (p, selector) => p.evaluate((s) => document.activeElement.matches(s), selector);
+async function ordinary(p, index = 0) {
+  const button = p.locator('#dates button:enabled:not([data-pause])').nth(index);
+  const day = await button.getAttribute('data-day');
+  await button.press('Enter');
+  return day;
+}
+const availability = async () => (await fetch(base + 'api/booking')).json();
 const choose = async (p, start, hours) => {
   await enter(p, '[data-h="' + hours + '"]');
   await enter(p, '[data-start="' + start + '"]');
@@ -122,8 +134,10 @@ for (const [lang, width] of [
     await audit(p);
     const chosen = '#dates [aria-pressed=true]';
     const day = await p.getAttribute(chosen, 'data-day');
+    const view = await availability();
+    const next = [7, 14].map((n) => shift(day, n)).find((d) => available(view, d, 2).length);
     await p.press(chosen, 'ArrowDown');
-    assert.equal(await p.getAttribute(chosen, 'data-day'), shift(day, 7));
+    assert.equal(await p.getAttribute(chosen, 'data-day'), next);
     assert.ok(await focus(p, chosen));
     await p.press(chosen, 'ArrowUp');
     assert.equal(await p.getAttribute(chosen, 'data-day'), day);
@@ -134,10 +148,12 @@ for (const [lang, width] of [
     );
     await p.press(chosen, 'Home');
     assert.equal(await p.getAttribute(chosen, 'data-day'), day);
+    await ordinary(p);
     await choose(p, 10, 4);
     await enter(p, '#range');
     assert.equal(await p.locator('#dates button').count(), 42);
-    assert.equal(await p.locator('#dates button:enabled').count(), 36);
+    const expected = 36 - view.exceptions.filter((r) => r[2] === 12).length;
+    assert.equal(await p.locator('#dates button:enabled').count(), expected);
     assert.equal(await p.locator('#dates button[tabindex="0"]').count(), 1);
     await p.keyboard.press('Escape');
     assert.ok(await focus(p, '#range'));
@@ -173,6 +189,8 @@ for (const [lang, width] of [
 test('two sessions, incompatible durations, explicit alternative, calendar and release', async () => {
   const a = await fresh('sk', 1366);
   const b = await fresh('en', 375);
+  await ordinary(a);
+  await ordinary(b);
   await choose(a, 10, 4);
   await choose(b, 12, 2);
   await enter(a, '#adjust');
@@ -274,3 +292,184 @@ test('unverified cancellation hides the old confirmation until status is recover
   assert.equal((await (await fetch(base + 'api/booking')).json()).busy.length, 0);
   await p.close();
 });
+
+const privateSlot = (p) => p.evaluate(() => {
+  const data = JSON.parse(sessionStorage.getItem('dv.own.1'));
+  if (!data) return null;
+  const { day, start, hours, until } = data;
+  return { day, start, hours, until };
+});
+const release = async (p) => {
+  await enter(p, '#cancel');
+  await p.waitForSelector('#choose');
+};
+const save = async (p) => {
+  await enter(p, '#submit');
+  await p.waitForSelector('#success');
+  assert.ok(await focus(p, '#success h2'));
+};
+
+for (const [lang, width, touch] of [['sk', 320, true], ['en', 1440, false]]) {
+  test(lang + ' · inspect all days independently, reschedule, resize and switch language', async () => {
+    const p = await fresh(lang, width, undefined, touch);
+    const original = await p.getAttribute('#dates [aria-pressed=true]', 'data-day');
+    if (touch) await p.tap('#open-diary');
+    else await enter(p, '#open-diary');
+    assert.equal(await p.locator('#inspect-day option').count(), 42);
+    assert.ok(await focus(p, '#inspect-day'));
+    const { exceptions } = await availability();
+    for (const [d, , length] of exceptions) {
+      await enter(p, '[data-jump="' + d + '"]');
+      assert.equal(await p.inputValue('#inspect-day'), d);
+      assert.equal(await p.getAttribute('#dates [aria-pressed=true]', 'data-day'), original);
+      assert.ok(await p.isVisible('#runs [data-state="pause"]'));
+      if (length === 12) assert.equal(await p.locator('#runs button').count(), 0);
+    }
+    const monday = await p.locator('#inspect-day option').evaluateAll((options) =>
+      options.find((opt) => new Date(opt.value).getUTCDay() === 1).value);
+    await p.selectOption('#inspect-day', monday);
+    assert.ok(await p.isVisible('#runs [data-state="closed"]'));
+    await enter(p, '#later');
+    await enter(p, '#earlier');
+    assert.equal(await p.inputValue('#inspect-day'), monday);
+    const [pause] = exceptions.find((e) => e[3] === 'equipment');
+    await enter(p, '[data-jump="' + pause + '"]');
+    assert.equal(await p.inputValue('#inspect-day'), pause);
+    await audit(p);
+    if (touch) await p.tap('#runs [data-pick="12"]');
+    else await enter(p, '#runs [data-pick="12"]');
+    assert.ok(await focus(p, '[data-start="12"]'));
+    assert.equal(await p.getAttribute('#dates [aria-pressed=true]', 'data-day'), pause);
+    assert.ok(await p.isDisabled('[data-start="10"]'));
+    assert.equal(await p.locator('#strip [data-state="pause"]').count(), 2);
+    await choose(p, 12, 4);
+    await save(p);
+    const before = await privateSlot(p);
+    assert.equal(before.hours, 4);
+    assert.equal(await p.locator('#strip [data-state="mine"]').count(), 2);
+    await enter(p, '#reschedule');
+    assert.ok(await focus(p, '#choose h2'));
+    assert.ok(await p.isDisabled('#submit'));
+    await enter(p, '[data-h="8"]');
+    assert.match(await read(p, '#delta'), /\+76/);
+    assert.equal(await p.locator('#strip [data-preview]').count(), 4);
+    await Promise.all([
+      p.waitForResponse((response) =>
+        response.request().postData()?.startsWith('action=check&')),
+      enter(p, '#refresh'),
+    ]);
+    await p.waitForSelector('#submit:enabled');
+    assert.equal(await p.getAttribute('[data-h="8"]', 'aria-pressed'), 'true');
+    assert.deepEqual(await privateSlot(p), before);
+    await audit(p);
+    await enter(p, '#range');
+    await p.keyboard.press('Escape');
+    assert.ok(await focus(p, '#range'));
+    await p.keyboard.press('Escape');
+    assert.ok(await focus(p, '#reschedule'));
+    assert.deepEqual(await privateSlot(p), before);
+    await enter(p, '#reschedule');
+    await enter(p, '[data-h="8"]');
+    await save(p);
+    const resized = { ...before, hours: 8 };
+    assert.deepEqual(await privateSlot(p), resized);
+    assert.deepEqual((await availability()).busy, [[pause, 12, 8]]);
+    const ics = (await download(p, '#calendar')).toString('utf8').replace(/\r\n /g, '');
+    assert.match(ics, /12:15–19:45/);
+    assert.doesNotMatch(ics, /[0-9a-f]{32}/);
+    const pdf = await p.pdf({ format: 'A4', printBackground: true });
+    assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length, 1);
+    await p.click('#language');
+    await ready(p);
+    assert.equal(await p.getAttribute('html', 'lang'), lang === 'sk' ? 'en' : 'sk');
+    assert.deepEqual(await privateSlot(p), resized);
+    await audit(p);
+    await release(p);
+    assert.equal((await availability()).busy.length, 0);
+    await p.close();
+  });
+}
+
+test('competing hold keeps the original; accepting an alternate releases only that original', async () => {
+  const a = await fresh('en', 1024);
+  const b = await fresh('sk', 390);
+  const src = await ordinary(a);
+  await choose(a, 8, 4);
+  await save(a);
+  const original = await privateSlot(a);
+  await enter(a, '#reschedule');
+  const target = await ordinary(a, 1);
+  assert.notEqual(src, target);
+  await choose(a, 10, 4);
+  await enter(b, '[data-day="' + target + '"]');
+  await choose(b, 12, 2);
+  await save(b);
+  await Promise.all([
+    a.waitForResponse((r) => r.status() === 409 && r.request().postData()?.startsWith('action=move&')),
+    enter(a, '#submit'),
+  ]);
+  await a.waitForSelector('#recovery');
+  assert.ok(await focus(a, '#problem'));
+  assert.ok(await a.isVisible('#original'));
+  assert.deepEqual(await privateSlot(a), original);
+  assert.deepEqual((await availability()).busy, [[src,8,4],[target,12,2]]);
+  await audit(a);
+  await enter(a, '#options button:first-child');
+  await save(a);
+  const changed = await privateSlot(a);
+  assert.equal(changed.until, original.until);
+  assert.equal(changed.day, target);
+  assert.equal(changed.start, 8); // 08–12 is the nearest free four-hour block to 10:00.
+  assert.deepEqual((await availability()).busy, [[target,8,4],[target,12,2]]);
+  await release(a);
+  assert.deepEqual((await availability()).busy, [[target,12,2]]);
+  await release(b);
+  await a.close();
+  await b.close();
+});
+
+for (const reload of [false, true]) {
+  test('lost move reply recovers by proof' + (reload ? ' after offline reload' : ''), async () => {
+    let moves = 0, lookups = 0, offline = false;
+    const p = await fresh('sk', 375, (page) =>
+      page.route('**/api/booking', async (route) => {
+        if (offline) return route.abort('failed');
+        const body = route.request().postData() || '';
+        if (body.startsWith('action=move&')) {
+          moves++;
+          const response = await route.fetch();
+          assert.equal(response.status(), 200);
+          offline = reload;
+          return route.abort('failed');
+        }
+        if (body.startsWith('action=locate&')) lookups++;
+        return route.fallback();
+      })
+    );
+    const day = await ordinary(p);
+    await choose(p, 8, 4);
+    await save(p);
+    const before = await privateSlot(p);
+    await enter(p, '#reschedule');
+    await choose(p, 10, 4);
+    await enter(p, '#submit');
+    if (reload) {
+      await p.waitForSelector('#message[data-kind=error]');
+      assert.ok(await focus(p, '#refresh'));
+      assert.ok(await p.isHidden('#confirmed'));
+      assert.ok(await p.isDisabled('#submit'));
+      assert.deepEqual(await privateSlot(p), before);
+      offline = false;
+      await p.reload();
+      await ready(p);
+    }
+    await p.waitForSelector('#success');
+    assert.equal(moves, 1);
+    assert.equal(lookups, 1);
+    assert.deepEqual(await privateSlot(p), { ...before, start: 10 });
+    assert.deepEqual((await availability()).busy, [[day,10,4]]);
+    await audit(p);
+    await release(p);
+    await p.close();
+  });
+}
