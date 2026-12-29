@@ -1,5 +1,7 @@
 # Dvorná verification · 28 December 2026
 
+See the [29 December review and new test instructions](review.md) for the updated decision screen and expiry behaviour. The [earlier change screen](move.webp) is kept for comparison.
+
 ## What the visitor can change
 
 The public diary shows free time, anonymous occupancy and closures over six weeks. Inspecting a date never alters a selection. The action in a free interval proposes a concrete start for the chosen length. The booking still needs explicit confirmation. Hour labels, a separate legend, hatching and written reasons accompany colour.

@@ -8,6 +8,9 @@ import {
   daySheet,
   dayRuns,
   durations,
+  rateChange,
+  remainingSeconds,
+  remainingText,
   sameSlot,
   pause,
   validSlot,
@@ -184,4 +187,32 @@ test('the public diary covers 12 hours on open, full, blocked, partial and close
   assert.deepEqual(brief(dayRuns({ ...opening, exceptions:[[day,8,12,'service']] }, day)), [
     ['pause',8,12],
   ]);
+});
+
+test('review compares the proposed rate to the original and never restarts the counter', () => {
+  const values = { 2: 64, 4: 108, 8: 184 };
+  for (const hours of durations) {
+    for (const next of durations) {
+      assert.equal(rateChange({ hours }, { hours: next }), values[next] - values[hours]);
+    }
+  }
+  assert.equal(remainingText(remainingSeconds(1600, 1000, 0)), '10:00');
+  assert.equal(remainingText(remainingSeconds(1600, 1000, 465000)), '02:15');
+  assert.equal(remainingText(remainingSeconds(1600, 1460, 5000)), '02:15');
+  assert.equal(remainingText(remainingSeconds(1600, 1460, 139999)), '00:01');
+  assert.equal(remainingText(remainingSeconds(1600, 1460, 140000)), '00:00');
+  assert.equal(remainingText(remainingSeconds(1600, 1700, 0)), '00:00');
+});
+
+test('nearby alternatives never route a customer back to an unchanged hold', () => {
+  const mine = { day, start: 10, hours: 4 };
+  const sameDay = { ...opening, busy: [[day, 10, 4], [day, 14, 2]] };
+  // The unavailable 12:00 start would otherwise suggest an unchanged 10:00.
+  assert.deepEqual(alternatives(sameDay, day, 12, 4, mine)[0], { day, start: 16 });
+  const nextDay = shift(day, 1);
+  const next = { ...opening, busy: [[day, 10, 4], [nextDay, 10, 4]] };
+  const other = { day: nextDay, start: 10, hours: 4 };
+  for (const choice of alternatives(next, day, 10, 4, other)) {
+    assert.ok(!sameSlot(other, { ...choice, hours: 4 }));
+  }
 });

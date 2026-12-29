@@ -2,7 +2,7 @@
 
 Plan a shoot at a fictional daylight studio in Bratislava. Inspect the day sheet, account for setup time, hold a session and change it without giving up the original first.
 
-[Slovenský návod](docs/guide-sk.md) · [Technical notes and verified checks](docs/verification.md)
+[Slovenský návod](docs/guide-sk.md) · [Changing a hold and reproducing the checks](docs/review.md) · [Booking protocol](docs/verification.md)
 
 [Open the demo](https://ivan-beneda.vezen.chatgpt.site/?p=dvorna&lang=en) · [Slovenská verzia](https://ivan-beneda.vezen.chatgpt.site/?p=dvorna) · [Portfolio source](https://github.com/Ivan-Beneda/portfolio)
 
@@ -13,11 +13,13 @@ Plan a shoot at a fictional daylight studio in Bratislava. Inspect the day sheet
 1. Try four hours, expand **6 weeks**, set **14:00** and **Weekends only**, then choose a Sunday. Use the arrow keys to navigate or Escape to return without choosing a new date.
 2. Select **Edit timings**. With 45 minutes for setup and 30 for packing down, a 14:00–18:00 rental leaves 165 minutes to shoot, from 14:45 to 17:30. Changing these two margins never moves the booked interval or alters the rate.
 3. Open another independent browser session. Choose the same date and 16:00 for two hours. Hold the original four-hour slot, then try the overlapping one before refreshing. The second tab offers available times and waits for a new selection.
-4. Choose **Change date, time or length**. The first interval stays reserved while you browse. Check the price difference before saving. Escape dismisses the six-week view first, then discards changes.
+4. Choose **Change date, time or length**. Compare the dates, hours and rates above **Save change**. On a day without a closure, moving from 10:00–14:00 to 08:00–16:00 adds €76. The countdown is the time left on the first hold. **Keep original** exits without sending a change. Escape dismisses the six-week view first, then discards changes.
 5. Open **Day sheet and opening hours** to inspect another date without changing your selection. Selecting a maintenance date shows its closed hours alongside remaining free intervals.
 6. Save a calendar reminder, print the shoot plan or release the slot. A hold expires ten minutes after it was first made. A change does not restart this timer.
 
-[Six-week calendar](docs/calendar.webp) · [Studio plan and timings](docs/planner.webp) · [Day sheet](docs/day.webp) · [Changing a hold](docs/move.webp) · [Mobile confirmation](docs/phone.webp)
+[Six-week calendar](docs/calendar.webp) · [Studio plan and timings](docs/planner.webp) · [Day sheet](docs/day.webp) · [Reviewing the price and deadline](docs/review-en.webp) · [Recovering from a conflict](docs/conflict-en.webp) · [Mobile confirmation](docs/phone.webp)
+
+If a new start becomes unavailable, the studio keeps the original interval until its deadline. Pick another start, or keep the original. If the hold ends during review, **Check available times** opens the calendar again. Making another reservation takes a separate confirmation.
 
 ## How it works
 
@@ -55,10 +57,13 @@ For the additional tests, run the Java test command first so the compiled classe
 
 ```sh
 node --test tests/*.test.mjs
+node --test tests/contention.mjs
 node --test tests/browser.mjs
 ```
 
 The 18 December baseline passed 36 Java checks, six calculation tests and eight Edge scenarios. On 28 December 2026, the expanded suite passed 192 Java checks, ten calculation tests and thirteen Edge scenarios. The browser suite ran 25 automated axe checks at widths from 288 to 1440 pixels. Both languages of the A4 print sheet were rendered and inspected. Automated checks only cover the states exercised.
+
+The [29 December 2026 checks](docs/review.md) also cover a full ten-minute expiry, simultaneous changes and the public portfolio route running locally in Miniflare. Both fixtures start on fresh loopback ports.
 
 ## Scope
 

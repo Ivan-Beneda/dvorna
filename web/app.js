@@ -14,6 +14,9 @@ import {
   plan,
   pause,
   prices,
+  rateChange,
+  remainingSeconds,
+  remainingText,
   sameSlot,
   validCalendar,
   validSlot,
@@ -30,6 +33,7 @@ const t = (a, b) => (sk ? a : b);
 const loc = t('sk-SK', 'en-GB');
 document.documentElement.lang = t('sk', 'en');
 const show = (d, options) => date(d).toLocaleDateString(loc, { ...options, timeZone: 'UTC' });
+const money = (value) => t(value + ' €', '€' + value);
 const hoursText = (h) => (sk ? h + (h === 8 ? ' hodín' : ' hodiny') : h + ' hours');
 const days = ['Po', 'Ut', 'St', 'Št', 'Pi', 'So', 'Ne'];
 const key = 'dv.own.1';
@@ -114,6 +118,12 @@ $('#app').innerHTML = `
   </div>
 </section>
 <section class="book" aria-label="${t('Rezervácia a rozpis', 'Booking and schedule')}">
+<section id="expired" hidden aria-labelledby="elapsed">
+  <h2 tabindex="-1" id="elapsed" aria-describedby="last-slot restart-note"></h2>
+  <p id="last-slot"></p>
+  <p id="restart-note">${t('Žiadny termín už nedržíme. Pred novou rezerváciou si overte voľné časy.', 'No session is on hold. Check availability before making a new reservation.')}</p>
+  <button class="submit" id="restart">${t('Pozrieť voľné časy', 'Check available times')} ↗</button>
+</section>
 <div id="choose">
   <div class="choose-heading">
     <h2 tabindex="-1">${t('Rezervácia', 'Book a session')}</h2>
@@ -122,12 +132,12 @@ $('#app').innerHTML = `
   <section id="original" aria-labelledby="original-title" hidden>
     <div>
       <h3 id="original-title">${t('Pôvodný termín', 'Original session')}</h3>
-      <p id="remaining" role="timer"></p>
+      <p id="remaining" role="timer" aria-live="off"></p>
     </div>
     <p id="original-slot"></p>
   </section>
   <div class="duration" role="group" aria-label="${t('Trvanie a cena', 'Duration and rate')}">
-    ${durations.map((h) => '<button data-h="' + h + '" disabled><span>' + hoursText(h) + '</span><b>' + prices[h] + ' €</b></button>').join('')}
+    ${durations.map((h) => '<button data-h="' + h + '" disabled><span>' + hoursText(h) + '</span><b>' + money(prices[h]) + '</b></button>').join('')}
   </div>
   <div class="week">
     <h3 id="month"></h3>
@@ -152,6 +162,10 @@ $('#app').innerHTML = `
   <div id="times" role="group" aria-label="${t('Začiatok prenájmu', 'Session start')}"></div>
   <section id="recovery" hidden aria-labelledby="problem">
     <h3 tabindex="-1" id="problem"></h3>
+    <p id="retained" hidden>
+      <span id="still-held"></span>
+      <b id="retain-left" role="timer" aria-live="off"></b>
+    </p>
     <div id="options"></div>
   </section>
 </div>
@@ -164,7 +178,7 @@ $('#app').innerHTML = `
   </div>
   <h2 tabindex="-1">${t('Termín je váš.', 'Time reserved.')}</h2>
   <p id="receipt"><span></span><span></span></p>
-  <p id="expires" role="timer"></p>
+  <p id="expires" role="timer" aria-live="off"></p>
 </div>
 <section id="programme" hidden aria-labelledby="programme-title">
   <div class="selected">
@@ -182,8 +196,34 @@ $('#app').innerHTML = `
   <ol id="phases">${phaseNames.map((name) => '<li><span>' + name + '</span> <b></b><small></small></li>').join('')}</ol>
   <p class="sr" id="price" aria-live="polite"></p>
 </section>
-<p id="delta" role="status" hidden></p>
-<button class="submit" id="submit" disabled>${t('Rezervovať na skúšku', 'Reserve demo slot')}</button>
+<section id="review" aria-labelledby="review-title" hidden>
+  <h3 id="review-title" class="sr">${t('Kontrola zmeny', 'Review the change')}</h3>
+  <div class="comparison">
+    <div id="from-slot">
+      <span>${t('Teraz', 'Current')}<span class="date"></span></span>
+      <b></b>
+      <span class="rate"></span>
+    </div>
+    <svg viewBox="0 0 42 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <path d="M1 10H40 M31 1L40 10L31 19"/>
+    </svg>
+    <div id="to-slot">
+      <span>${t('Po zmene', 'Proposed')}<span class="date"></span></span>
+      <b></b>
+      <span class="rate"></span>
+    </div>
+  </div>
+  <div class="review-total">
+    <p id="delta"></p>
+    <p id="move-time" role="timer" aria-live="off"></p>
+  </div>
+  <p id="deadline">${t('Zmenou sa čas do uvoľnenia nepredĺži.', 'Changing the session does not extend the hold.')}</p>
+</section>
+<div class="decision">
+  <button id="keep" hidden>${t('Ponechať pôvodný', 'Keep original')}</button>
+  <button class="submit" id="submit" disabled>${t('Rezervovať na skúšku', 'Reserve demo slot')}</button>
+</div>
+<p class="sr" id="notice" role="status" aria-atomic="true"></p>
 <div id="confirmed" hidden>
   <button id="reschedule" aria-controls="choose" hidden>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 3v18h14M4 8h16M8 1v5M16 1v5M4 4h16v6M9 15h13M17 10l5 5-5 5"/></svg>
@@ -236,7 +276,7 @@ $('#app').innerHTML = `
 <div class="amenities">
 <article><b>54 m²</b><p>${t('Tri vysoké okná do dvora a samostatná šatňa. Od utorka do nedele medzi 8.00 a 20.00.', 'Three courtyard windows and a private changing room. Tuesday to Sunday from 08:00 to 20:00.')}</p></article>
 <article><b>${t('Vybavenie', 'Equipment')}</b><p>${t('Dva statívy, oktabox, odrazová doska a papierové pozadie. Fotoaparát si prineste vlastný.', 'Two light stands, an octabox, a reflector and a paper backdrop. Bring your own camera.')}</p></article>
-<article><b>${t('Prenájom', 'Rental')}</b><p>2 h / 64 € &nbsp; · &nbsp; 4 h / 108 € &nbsp; · &nbsp; 8 h / 184 €</p><p>${t('Do času prenájmu rátajte aj prípravu a upratanie.', 'Allow time to set up and clear the space within your slot.')}</p></article>
+<article><b>${t('Prenájom', 'Rental')}</b><p>${durations.map((h) => h + ' h / ' + money(prices[h])).join(' &nbsp; · &nbsp; ')}</p><p>${t('Do času prenájmu rátajte aj prípravu a upratanie.', 'Allow time to set up and clear the space within your slot.')}</p></article>
 </div>
 <button id="back">${t('Späť k rezervácii', 'Back to booking')} ↑</button></details>
 <footer>${t('Fiktívny ateliér. Skúšobná rezervácia zablokuje čas na 10 minút. Bez platby a osobných údajov.', 'Fictional studio. Demo bookings hold a slot for 10 minutes. No payment or personal details.')}</footer>`;
@@ -252,7 +292,10 @@ let active = null,
   wrap = 15,
   busy = false,
   online = false,
-  offset = 0,
+  sampledAt = 0,
+  ended = false,
+  failedTarget = null,
+  warnedAt = 601,
   serial = 0,
   selectedPlan = false;
 
@@ -318,6 +361,11 @@ function confirmHold(item, preserve = false) {
   const unchanged = preserve && sameSlot(active, item) && active.until === item.until;
   if (unchanged) item = { ...item, setup: active.setup, wrap: active.wrap };
   const keepDraft = unchanged && moving;
+  if (item) ended = false;
+  if (!item || item.until !== active?.until) {
+    warnedAt = 601;
+    setText($('#notice'), '');
+  }
   pending = null;
   active = item;
   remember(item);
@@ -493,11 +541,17 @@ function timeButton(s) {
 function showProblem() {
   const allFull = currentWeek().every((d) => !slots(d).length);
   const options = alternatives(opening, day, start, hours, moving ? active : null);
-  $('#problem').textContent = !inside(opening, day)
+  setText($('#problem'), !inside(opening, day)
     ? t('Tento dátum je už mimo kalendára.', 'This date is outside the booking window.')
     : allFull
       ? t('Na tento týždeň nie je voľný termín.', 'No sessions available this week.')
-      : span(start, hours) + t(' už nie je voľný termín.', ' is unavailable.');
+      : span(start, hours) + t(' už nie je voľný termín.', ' is unavailable.'));
+  $('#retained').hidden = !moving || !online;
+  if (moving && online) {
+    setText($('#still-held'), t('Platí ', 'Held ') + todayLabel(active.day) + ' · ' +
+      span(active.start, active.hours));
+    $('#problem').setAttribute('aria-describedby', 'still-held');
+  } else $('#problem').removeAttribute('aria-describedby');
   $('#options').replaceChildren();
   if (!options.length) {
     $('#options').textContent = t(
@@ -507,6 +561,7 @@ function showProblem() {
   }
   for (const option of options) {
     const btn = document.createElement('button');
+    btn.dataset.option = option.day + '-' + option.start;
     btn.textContent = todayLabel(option.day) + ' · ' + span(option.start, hours) + ' ↗';
     btn.disabled = busy;
     btn.onclick = () => {
@@ -566,6 +621,10 @@ function showCalendar() {
   $('#times').replaceChildren(...starts(hours).map(timeButton));
   $('#recovery').hidden = wide || selected();
   if (!wide && !selected()) showProblem();
+  if (!busy && focus?.option) {
+    const target = selected() ? buttonFor('start', start) : buttonFor('option', focus.option);
+    (target || $('#problem')).focus({ preventScroll: true });
+  }
   if (focus?.day || focus?.start) {
     const target = focus.day ? buttonFor('day', focus.day) : buttonFor('start', focus.start);
     if (target && !target.disabled) target.focus({ preventScroll: true });
@@ -595,12 +654,13 @@ function showPlan() {
       ', ' +
       span(start, hours) +
       ', ' +
-      prices[hours] +
-      ' €. ' +
+      money(prices[hours]) +
+      '. ' +
       phaseNames[1] +
       ' ' +
       parts[1].duration +
-      ' min.'
+      ' min.' +
+      (moving && !sameSlot(current(), active) ? ' ' + difference() + '.' : '')
   );
 }
 
@@ -609,7 +669,7 @@ function stopText([, from, length, kind]) {
 }
 
 function showDay() {
-  const view = daySheet(opening, day, active, selected() && !receipt() ? current() : null);
+  const view = daySheet(opening, day, active, selected() && !receipt() && !ended ? current() : null);
   $('#day-sheet').hidden = !view.length;
   if (!view.length) return;
   setText($('#sheet-title'), todayLabel(day));
@@ -664,7 +724,7 @@ function renderDiary() {
     }
     const pick = availableStarts.find((at) => at >= start && at < start + length &&
       (!moving || !sameSlot(active, { day: inspected, start: at, hours })));
-    if (!receipt() && pick !== undefined) {
+    if (!receipt() && !ended && pick !== undefined) {
       const button = document.createElement('button');
       button.dataset.pick = String(pick);
       button.textContent = t('Vybrať ', 'Select ') + clock(pick) + ' · ' + hours + ' h ↑';
@@ -737,8 +797,38 @@ for (const step of [-1, 1]) {
   };
 }
 
+const leftOn = (item) => remainingSeconds(item.until, opening.now, performance.now() - sampledAt);
 function slotLabel(item) {
-  return todayLabel(item.day) + ' · ' + span(item.start, item.hours) + ' · ' + prices[item.hours] + ' €';
+  return todayLabel(item.day) + ' · ' + span(item.start, item.hours) + ' · ' + money(prices[item.hours]);
+}
+
+function difference() {
+  const change = rateChange(active, current());
+  return change === 0 ? t('Rovnaká cena', 'Same price') :
+    t('Rozdiel ', 'Change ') + (change > 0 ? '+' : '−') + money(Math.abs(change));
+}
+
+function showReview(visible) {
+  $('#review').hidden = !visible;
+  $('#keep').hidden = !moving || wide || sameSlot(current(), active);
+  $('#keep').disabled = busy || !online;
+  $('#remaining').setAttribute('aria-hidden', String(visible || !$('#retained').hidden &&
+    !$('#recovery').hidden));
+  if (!visible) {
+    $('#submit').removeAttribute('aria-describedby');
+    return;
+  }
+  for (const [selector, item] of [['#from-slot', active], ['#to-slot', current()]]) {
+    const field = $(selector);
+    setText(field.querySelector('.date'), ' · ' + todayLabel(item.day));
+    setText(field.querySelector('b'), span(item.start, item.hours));
+    setText(field.querySelector('.rate'), item.hours + ' h · ' + money(prices[item.hours]));
+  }
+  setText($('#delta'), difference());
+  // A focused button gets a stable description. The ticking timer stays
+  // separately readable and only the one-minute / final warnings go live.
+  $('#submit').setAttribute('aria-describedby',
+    'from-slot to-slot delta deadline' + (failedTarget ? ' message' : ''));
 }
 
 function draw() {
@@ -746,7 +836,10 @@ function draw() {
   const held = receipt();
   const changed = moving && !sameSlot(current(), active);
   const applies = selected() && (!moving || changed);
-  $('#choose').hidden = held;
+  if (!moving || !sameSlot(current(), failedTarget)) failedTarget = null;
+  $('#expired').hidden = !ended;
+  $('#restart').disabled = !online || busy || !!pending;
+  $('#choose').hidden = held || ended;
   $('#success').hidden = $('#confirmed').hidden = !held;
   $('#refresh').disabled = busy;
   $('#discard').hidden = $('#original').hidden = !moving;
@@ -759,46 +852,71 @@ function draw() {
     : t('Rezervácia', 'Book a session'));
   if (held) {
     setText($('#receipt span'), formatted(day));
-    setText($('#receipt span:last-child'), span(start, hours) + ' · ' + prices[hours] + ' €');
+    setText($('#receipt span:last-child'), span(start, hours) + ' · ' + money(prices[hours]));
     $('#cancel').disabled = $('#calendar').disabled = $('#print').disabled = busy;
-  } else showCalendar();
+  } else if (!ended) showCalendar();
   showDay();
   showExceptions();
-  $('#programme').hidden = wide || !selected();
-  if (selected()) showPlan();
-  $('#delta').hidden = !moving || wide || !selected();
-  if (moving) {
-    setText($('#original-slot'), slotLabel(active));
-    const delta = prices[hours] - prices[active.hours];
-    setText($('#delta'), !changed
-      ? t('Vyberte iný deň, čas alebo dĺžku.', 'Choose a different date, time or length.')
-      : todayLabel(day) + ' · ' + span(start, hours) + ' · ' +
-        (delta === 0 ? t('Rovnaká cena', 'Same price') :
-          t('Rozdiel ', 'Difference ') + (delta > 0 ? '+' : '−') + Math.abs(delta) + ' €'));
-  }
-  $('#submit').hidden = wide || held || !selected();
-  $('#submit').disabled = wide || !online || busy || !applies;
+  $('#programme').hidden = ended || wide || !selected();
+  if (selected() && !ended) showPlan();
+  if (moving) setText($('#original-slot'), slotLabel(active));
+  showReview(changed && !wide && selected());
+  if (moving && online && !busy) note(statusText(), failedTarget && selected() ? 'error' : '');
+  $('#submit').hidden = wide || held || ended || !selected() || (moving && !changed);
+  $('#submit').disabled = wide || held || ended || !online || busy || !applies;
   const submit = moving
-    ? t('Uložiť nový termín', 'Save new session')
+    ? t('Uložiť zmenu', 'Save change')
     : t('Rezervovať na skúšku', 'Reserve demo slot');
   setText($('#submit'), busy
     ? t('Čakajte…', 'Please wait…')
-    : submit + ' · ' + prices[hours] + ' €  ↗');
+    : submit + ' · ' + money(prices[hours]) + '  ↗');
   if (active) countdown();
+}
+
+// Never turn the old confirmation into a new reservation under a finger
+// or a keyboard shortcut. A fresh booking requires a separate restart.
+function endHold(owner, checking = false) {
+  const expired = !leftOn(owner);
+  if (checking) {
+    pending = owner; // keep the last proof while checking the server
+    active = null;
+    moving = false;
+  } else confirmHold(null);
+  ended = true;
+  if (wide) setWide(false);
+  edit(false);
+  setText($('#elapsed'), checking
+    ? t('Overenie termínu', 'Checking the hold')
+    : expired ? t('Čas rezervácie uplynul.', 'Your hold expired.') : gone);
+  setText($('#last-slot'), slotLabel(owner));
+  $('#restart-note').hidden = checking;
 }
 
 function countdown() {
   if (!active?.until) return;
-  const seconds = Math.max(0, Math.ceil(active.until - (Date.now() / 1000 + offset)));
-  const left = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  const seconds = leftOn(active);
+  const left = remainingText(seconds);
   setText($('#expires'), t('Čas do uvoľnenia', 'Time remaining') + '  ' + left);
   setText($('#remaining'), t('Zostáva ', 'Time left ') + left);
+  setText($('#retain-left'), t('Zostáva ' + left, left + ' left'));
+  setText($('#move-time'), t('Zostáva ' + left, left + ' left on this hold'));
+  $('#move-time').classList.toggle('soon', seconds <= 60);
   if (!seconds && !busy) {
-    confirmHold(null);
+    const focus = document.activeElement?.closest('.book');
+    endHold(active, true);
     online = false;
-    if (!inside(opening, day)) chooseWeek(0);
+    note(t('Overujem stav rezervácie…', 'Checking your reservation…'));
     draw();
-    sync(t('Čas rezervácie uplynul.', 'Hold expired.'));
+    if (focus) $('#elapsed').focus();
+    sync();
+    return;
+  }
+  if (seconds > 0) {
+    if (seconds <= 20 && warnedAt > 20)
+      setText($('#notice'), t('Zostáva najviac 20 sekúnd.', '20 seconds or less left on this hold.'));
+    else if (seconds <= 60 && warnedAt > 60)
+      setText($('#notice'), t('Zostáva najviac minúta.', 'One minute or less left on this hold.'));
+    warnedAt = Math.min(warnedAt, seconds);
   }
 }
 
@@ -811,8 +929,8 @@ const unknownResult = t(
   'Hold unconfirmed. Refresh the calendar to check.'
 );
 const keepOriginal = t(
-  'Pôvodný termín zostáva rezervovaný. Zmena nepredĺži čas do uvoľnenia.',
-  'Your original slot stays reserved. Changing it does not extend the timer.'
+  'Bez potvrdenia sa termín nezmení.',
+  'Your session changes only after confirmation.'
 );
 const moved = t(
   'Termín je zmenený. Ak ste uložili starý záznam do kalendára, nahraďte ho.',
@@ -854,10 +972,10 @@ async function post(action, item, target) {
 
 // Keep the last confirmed coordinates until a change is acknowledged. A
 // reload during a move can find the new slot using proof and original expiry.
-async function resolveHold(owner) {
+async function resolveHold(owner, view = opening) {
   const current = await post('check', owner);
   if (current.until) return { ...owner, until: current.until };
-  if (owner.until && opening?.exceptions) {
+  if (owner.until && view?.exceptions) {
     const found = await post('locate', owner);
     if (found.until) return { ...owner, ...found.slot, until: found.until };
   }
@@ -865,6 +983,15 @@ async function resolveHold(owner) {
 }
 
 function statusText() {
+  if (ended) return $('#elapsed').textContent;
+  if (moving && !wide && !selected())
+    return t('Nový termín je nedostupný. Pôvodný termín stále platí.',
+      'That time is unavailable. Your original hold is still valid.');
+  if (moving && sameSlot(current(), failedTarget))
+    return t('Zmena sa neuložila. Stále platí pôvodný termín. Skúste to znova.',
+      'Change not saved. Your original session is still held. Please try again.');
+  if (moving && sameSlot(current(), active))
+    return t('Vyberte iný deň, čas alebo dĺžku.', 'Choose a different date, time or length.');
   if (moving) return keepOriginal;
   return active
     ? t('Rezerváciu môžete uvoľniť aj skôr.', 'You can release your slot early.')
@@ -874,25 +1001,28 @@ function statusText() {
 async function sync(message = '') {
   if (busy) return;
   const version = ++serial;
-  const restoreFocus = document.activeElement?.closest('#success,#confirmed,#original,.choose-heading');
+  const wasEnded = ended;
+  const wasMoving = moving;
   try {
     const res = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw Error();
     const data = await res.json();
     if (version !== serial) return;
     if (!validCalendar(data)) throw Error('invalid calendar');
-    offset = data.now - Date.now() / 1000;
-    opening = data;
+    const sample = performance.now();
     const owner = active || pending;
+    const confirmed = owner ? await resolveHold(owner, data) : null;
+    if (version !== serial) return;
+    opening = data;
+    sampledAt = sample;
     if (owner) {
-      const confirmed = await resolveHold(owner);
-      if (version !== serial) return;
       if (confirmed) {
         if (!sameSlot(owner, confirmed)) message = moved;
         confirmHold(confirmed, !!opening.exceptions);
       } else {
-        confirmHold(null);
-        message = gone;
+        if (owner.until) endHold(owner);
+        else confirmHold(null);
+        message = ended ? statusText() : gone;
         if (!inside(opening, day)) day = '';
       }
     }
@@ -906,16 +1036,23 @@ async function sync(message = '') {
     if (opening && !day) chooseWeek(0);
     note(pending ? unknownResult : messageError, 'error');
   }
+  const prior = document.activeElement;
+  const withinBooking = prior.closest('.book');
   draw();
-  if (restoreFocus && !active) $('#choose h2').focus();
+  if (ended && pending && !online && withinBooking) $('#refresh').focus();
+  else if (ended && !wasEnded && withinBooking) $('#elapsed').focus();
+  else if (receipt() && (wasMoving || wasEnded) && withinBooking) $('#success h2').focus();
+  else if (moving && !wide && !selected() && prior.id === 'submit') $('#problem').focus();
 }
 
 async function change(action) {
-  if (busy || !opening) return;
+  if (busy || !opening || ended) return;
+  if (active && !leftOn(active)) return countdown();
   if (action === 'book' && (!online || !selected() || active)) return;
   if (action === 'cancel' && !receipt()) return;
   if (action === 'move' && (!moving || !online || !selected() || sameSlot(active, current()))) return;
   serial++;
+  failedTarget = null;
   busy = true;
   draw();
   const target = action === 'move' ? current() : undefined;
@@ -936,13 +1073,9 @@ async function change(action) {
       confirmHold({ ...item, ...res.slot, until: res.until });
       if (target) message = moved;
     } else if (target) {
-      // Keep the draft and the original until the authoritative refresh.
-      message = res.status === 409
-        ? t(
-            'Nový termín už nie je voľný. Pôvodný zostáva rezervovaný.',
-            'That time is unavailable. Your original session is still reserved.'
-          )
-        : t('Termín sa nepodarilo zmeniť.', 'Unable to change this session.');
+      // The next read checks both coordinates and the original proof. If
+      // availability returns in between, still tell the user nothing moved.
+      failedTarget = target;
     } else {
       confirmHold(null);
       message =
@@ -962,9 +1095,11 @@ async function change(action) {
   } catch {
     try {
       const recovered = await resolveHold(item);
-      confirmHold(recovered, !!target);
+      if (!recovered && target) endHold(item);
+      else confirmHold(recovered, !!target);
       if (target) {
-        message = !recovered ? gone : sameSlot(recovered, item) ? keepOriginal : moved;
+        if (sameSlot(recovered, item)) failedTarget = target;
+        else message = recovered ? moved : statusText();
       } else if (!recovered && action === 'book') {
         message = t('Termín sa nepodarilo rezervovať.', 'The slot could not be held.');
       }
@@ -988,20 +1123,32 @@ async function change(action) {
   await sync(message);
   if (receipt()) $('#success h2').focus();
   else if (!online) $('#refresh').focus();
+  else if (ended) $('#elapsed').focus();
   else if (!selected()) $('#problem').focus();
+  else if (failedTarget) $('#submit').focus();
   else buttonFor('start', start)?.focus();
 }
 
 function discard() {
   if (!moving || busy) return;
+  if (!leftOn(active)) return countdown();
   confirmHold(active);
+  note(online ? statusText() : messageError, online ? '' : 'error');
+  draw();
+  (online ? $('#reschedule') : $('#refresh')).focus();
+}
+$('#restart').onclick = () => {
+  if (!ended || pending || busy || !online) return;
+  ended = false;
+  if (!inside(opening, day)) chooseWeek(0);
   note(statusText());
   draw();
-  $('#reschedule').focus();
-}
-$('#discard').onclick = discard;
+  (selected() ? $('#choose h2') : $('#problem')).focus();
+};
+$('#keep').onclick = $('#discard').onclick = discard;
 $('#reschedule').onclick = () => {
   if (!receipt() || busy || !online) return;
+  if (!leftOn(active)) return countdown();
   if (!inside(opening, day)) chooseWeek(0);
   moving = true;
   edit(false);

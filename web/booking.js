@@ -56,6 +56,20 @@ export function validCalendar(data) {
 }
 
 const clash = (a, length, b, span) => a < b + span && b < a + length;
+// A change keeps the same absolute server deadline, including after reload.
+// Bind the integer server epoch to a monotonic browser sample, not the device's time zone.
+export function remainingSeconds(until, serverNow, elapsedMs) {
+  return Math.max(0, Math.ceil(until - serverNow - Math.max(0, elapsedMs) / 1000));
+}
+
+export function remainingText(seconds) {
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+export function rateChange(from, to) {
+  return prices[to.hours] - prices[from.hours];
+}
+
 const sameRow = (slot, d, s, h) =>
   slot && slot.day === d && slot.start === s && slot.hours === h;
 
@@ -104,7 +118,11 @@ export function dayRuns(opening, day, mine = null) {
 // An expired selection is never silently replaced. Offer a nearby start on
 // the same date, and a later day at the same hour if one is available.
 export function alternatives(opening, day, start, hours, mine = null) {
-  const local = available(opening, day, hours, mine)
+  // Keeping the existing reservation has a dedicated action. Never list
+  // the unchanged interval as an alternative that cannot be confirmed.
+  const choicesFor = (d) => available(opening, d, hours, mine)
+    .filter((s) => !sameRow(mine, d, s, hours));
+  const local = choicesFor(day)
     .filter((s) => s !== start)
     .sort((a, b) => Math.abs(a - start) - Math.abs(b - start) || b - a);
   const options = local.length ? [{ day, start: local[0] }] : [];
@@ -112,7 +130,7 @@ export function alternatives(opening, day, start, hours, mine = null) {
   for (let i = 1; i <= opening.days; i++) {
     const other = shift(opening.today, i);
     if (other === day) continue;
-    const free = available(opening, other, hours, mine);
+    const free = choicesFor(other);
     if (!free.length) continue;
     if (other > day) {
       next ??= { day: other, start: free[0] };
